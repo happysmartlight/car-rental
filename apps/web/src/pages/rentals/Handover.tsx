@@ -28,6 +28,7 @@ import { fmtNumber, fmtVnd } from '@shared/text';
 import { fmtDateTime, fmtDuration, fmtTime } from '@shared/time';
 import { useQueryClient } from '@tanstack/react-query';
 import { HandoverReview } from './HandoverReview';
+import { toastDocuments, type AutoDocuments } from './documentsToast';
 
 interface Damage {
   zone: string;
@@ -225,8 +226,8 @@ function HandoverForm({ kind, onReset }: { kind: 'pickup' | 'return'; onReset: (
     if (isPickup) {
       setOdo(d.vehicle.odo);
       setChecklist(Object.fromEntries(settings.rules.checklist.map((c) => [c, true])));
-      // Tiền thuê cần thu đã trừ cọc giữ xe (cọc khách gửi trước); cọc thu lúc giao lấp mức giữ chờ phạt nguội trước.
-      setCollect({ amount: Math.max(0, dueAfterDeposit(d.money, d.money.depositHeld).net) || null, method: 'transfer' });
+      // Mặc định chưa thu tiền thuê (0%) — người giao xe chọn 50/70/100% hoặc nhập số khi khách trả.
+      setCollect({ amount: null, method: 'transfer' });
       setCollectDeposit({ amount: Math.max(0, d.rental.depositRequired - d.money.depositHeld) || null, method: 'transfer' });
     } else {
       setFuel(pickupHo?.fuelLevel ?? 100);
@@ -346,7 +347,7 @@ function HandoverForm({ kind, onReset }: { kind: 'pickup' | 'return'; onReset: (
         clearDraft(draftKey);
       };
       if (isPickup) {
-        await api.post(`/api/rentals/${id}/pickup`, {
+        const res = await api.post<{ documents?: AutoDocuments }>(`/api/rentals/${id}/pickup`, {
           ...body,
           payments: [
             ...(collect.amount ? [{ purpose: 'rent', method: collect.method, amount: collect.amount }] : []),
@@ -354,7 +355,7 @@ function HandoverForm({ kind, onReset }: { kind: 'pickup' | 'return'; onReset: (
           ],
         });
         finish();
-        toast.success('Đã giao xe');
+        toastDocuments('Đã giao xe', res.documents);
         navigate(`/rentals/${id}`, { replace: true });
       } else {
         await api.post(`/api/rentals/${id}/return`, { ...body, charges: chargeLines });
@@ -637,6 +638,11 @@ function HandoverForm({ kind, onReset }: { kind: 'pickup' | 'return'; onReset: (
             </Field>
             <div className="mt-4">
               <p className="mb-1.5 text-sm font-medium">Khách ký xác nhận</p>
+              <p className="mb-2 text-xs text-muted">
+                {settings?.business.signatureFileId
+                  ? `Chữ ký khách và chữ ký mẫu của cửa hàng được đóng vào ${isPickup ? 'hợp đồng, biên bản giao xe' : 'biên bản nhận xe (tạo khi quyết toán)'}.`
+                  : 'Chữ ký khách được đóng vào văn bản. Cửa hàng chưa có chữ ký mẫu — thêm ở Cài đặt → Cửa hàng.'}
+              </p>
               <SignaturePad
                 initial={signatureUrl}
                 onChange={(b) => {
@@ -676,6 +682,7 @@ function HandoverForm({ kind, onReset }: { kind: 'pickup' | 'return'; onReset: (
                 checklist,
                 acc,
                 signed: !!(signature ?? signatureUrl),
+                ownerSigned: !!settings?.business.signatureFileId,
                 notes,
                 collect,
                 collectDeposit,

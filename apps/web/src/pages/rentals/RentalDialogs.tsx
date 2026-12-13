@@ -16,6 +16,7 @@ import { shareText } from '@/lib/shareCard';
 import { useAction, useAuth, useSettings } from '@/lib/hooks';
 import type { Customer, Precheck, RentalDetail, RentalFineCheck, VehicleWithStatus } from '@/lib/types';
 import type { VehiclePricing } from '@shared/pricing';
+import { toastDocuments, type AutoDocuments } from './documentsToast';
 import { cn, errorMessage } from '@/lib/utils';
 import {
   channelVehicleError,
@@ -267,7 +268,7 @@ export function SettleDialog({ d, open, onOpenChange }: DialogProps) {
 
   const save = useAction(
     () =>
-      api.post(`/api/rentals/${d.rental.id}/settle`, {
+      api.post<{ documents?: AutoDocuments }>(`/api/rentals/${d.rental.id}/settle`, {
         offset: off,
         collect: paid > 0 ? { amount: paid, method: collectMethod } : null,
         refundRent: refundRent > 0 ? { amount: refundRent, method: refundMethod } : null,
@@ -277,7 +278,14 @@ export function SettleDialog({ d, open, onOpenChange }: DialogProps) {
         debtDueAt: debt > 0 && debtDate ? vnLocalInputToMs(`${debtDate}T23:59`) : null,
         debtNote: debt > 0 ? debtNote.trim() || null : null,
       }),
-    { ...inv(d.rental.id), success: debt > 0 ? `Đã quyết toán — ghi nợ ${fmtVnd(debt)}` : 'Đã quyết toán', onSuccess: () => onOpenChange(false) },
+    {
+      ...inv(d.rental.id),
+      onSuccess: (res) => {
+        // Biên bản nhận xe (có chữ ký lúc nhận xe) được tạo ngay sau khi chốt quyết toán.
+        toastDocuments(debt > 0 ? `Đã quyết toán — ghi nợ ${fmtVnd(debt)}` : 'Đã quyết toán', res.documents);
+        onOpenChange(false);
+      },
+    },
   );
 
   const Row = ({ label, value, strong, tone }: { label: string; value: number; strong?: boolean; tone?: string }) => (

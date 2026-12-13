@@ -25,6 +25,8 @@ export interface HandoverReviewValues {
   checklist: Record<string, boolean>;
   acc: HandoverAccessory[];
   signed: boolean;
+  /** Cửa hàng đã có chữ ký mẫu (Cài đặt → Cửa hàng) để đóng vào văn bản. */
+  ownerSigned: boolean;
   notes: string;
   /** Giao xe: tiền thuê / tiền cọc thu tại chỗ. */
   collect: Collect;
@@ -207,6 +209,7 @@ export function HandoverReview({
           </Row>
         )}
         <Row label="Chữ ký khách">{v.signed ? 'Đã ký' : <Warn>Chưa ký</Warn>}</Row>
+        <Row label="Chữ ký cửa hàng">{v.ownerSigned ? 'Tự đóng chữ ký mẫu' : <Warn>Chưa có chữ ký mẫu (Cài đặt → Cửa hàng)</Warn>}</Row>
         {!isPickup && <Row label="Phí ETC">{v.etcChecked ? (tollTotal > 0 ? `Đã tra · thu ${fmtVnd(tollTotal)}` : 'Đã tra · không có phí') : <Warn>Chưa tra</Warn>}</Row>}
         {v.notes.trim() && <Row label="Ghi chú">{v.notes.trim()}</Row>}
       </Section>

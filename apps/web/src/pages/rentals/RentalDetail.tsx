@@ -173,10 +173,20 @@ function HandoverCard({ h, title, prev }: { h: Handover; title: string; prev?: H
           </div>
         )}
         {h.notes && <p className="text-sm">{h.notes}</p>}
-        {h.signatureFileId && (
-          <div>
-            <p className="mb-1 text-sm text-muted">Chữ ký khách</p>
-            <img src={fileUrl(h.signatureFileId)} alt="Chữ ký" className="h-20 rounded-lg border border-border bg-white" />
+        {(h.signatureFileId || h.ownerSignatureFileId) && (
+          <div className="flex flex-wrap gap-4">
+            {h.signatureFileId && (
+              <div>
+                <p className="mb-1 text-sm text-muted">Chữ ký khách</p>
+                <img src={fileUrl(h.signatureFileId)} alt="Chữ ký khách" className="h-20 rounded-lg border border-border bg-white" />
+              </div>
+            )}
+            {h.ownerSignatureFileId && (
+              <div>
+                <p className="mb-1 text-sm text-muted">Chữ ký cửa hàng</p>
+                <img src={fileUrl(h.ownerSignatureFileId)} alt="Chữ ký cửa hàng" className="h-20 rounded-lg border border-border bg-white" />
+              </div>
+            )}
           </div>
         )}
       </CardBody>

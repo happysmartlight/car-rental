@@ -77,24 +77,37 @@ function loopTable(head: string[], widths: number[], loop: string, cols: string[
   });
 }
 
-function signatures(left: [string, string], right: [string, string]) {
-  const col = (title: string, name: string) =>
+/**
+ * Chỗ ký hai bên. `sig`: biến ảnh chữ ký (ky.giao / ky.nhan) — đã ký trên app thì ảnh thay cho các dòng trống,
+ * chưa ký thì vẫn chừa 4 dòng trống để ký tay khi in.
+ */
+function signatures(left: [string, string], right: [string, string], sig?: 'giao' | 'nhan') {
+  const blank = () => new Paragraph({ children: [] });
+  const space = (side: 'a' | 'b') =>
+    sig
+      ? [
+          new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun(`{ky.${sig}_${side}}`)] }),
+          Tag(`{^co_ky_${sig}}`),
+          blank(),
+          blank(),
+          blank(),
+          Tag(`{/co_ky_${sig}}`),
+        ]
+      : [blank(), blank(), blank(), blank()];
+  const col = (title: string, name: string, side: 'a' | 'b') =>
     new TableCell({
       width: { size: 50, type: WidthType.PERCENTAGE },
       children: [
         new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: title, bold: true })] }),
         new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: '(Ký, ghi rõ họ tên)', italics: true })] }),
-        new Paragraph({ children: [] }),
-        new Paragraph({ children: [] }),
-        new Paragraph({ children: [] }),
-        new Paragraph({ children: [] }),
+        ...space(side),
         new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: name, bold: true })] }),
       ],
     });
   return new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: noBorders,
-    rows: [new TableRow({ children: [col(left[0], left[1]), col(right[0], right[1])] })],
+    rows: [new TableRow({ children: [col(left[0], left[1], 'a'), col(right[0], right[1], 'b')] })],
   });
 }
 
@@ -265,7 +278,7 @@ const contract = doc([
   P(['1. Hai bên cam kết thực hiện đúng hợp đồng. Tranh chấp được giải quyết bằng thương lượng; không thương lượng được thì đưa ra Tòa án có thẩm quyền.']),
   P(['2. Hợp đồng có hiệu lực từ thời điểm ký, lập thành 02 bản có giá trị như nhau, mỗi bên giữ 01 bản.']),
   P(['Ghi chú: ', '{hd.ghi_chu}'], { after: 240 }),
-  signatures(['BÊN A', '{ben_a.dai_dien}'], ['BÊN B', '{khach.ho_ten}']),
+  signatures(['BÊN A', '{ben_a.dai_dien}'], ['BÊN B', '{khach.ho_ten}'], 'giao'),
 ]);
 
 // ── Biên bản giao xe ──────────────────────────────────────────────────────────
@@ -298,7 +311,7 @@ const pickup = doc([
   H('5. Ghi chú'),
   P(['{giao.ghi_chu}'], { after: 160 }),
   P(['Bên B đã kiểm tra xe, giấy tờ và đồng ý với tình trạng nêu trên.'], { after: 240 }),
-  signatures(['BÊN GIAO', '{ben_a.dai_dien}'], ['BÊN NHẬN', '{khach.ho_ten}']),
+  signatures(['BÊN GIAO', '{ben_a.dai_dien}'], ['BÊN NHẬN', '{khach.ho_ten}'], 'giao'),
 ]);
 
 // ── Biên bản nhận xe & quyết toán ───────────────────────────────────────────
@@ -337,7 +350,7 @@ const ret = doc([
   Tag('{/co_qt_giu_coc}'),
   H('4. Ghi chú'),
   P(['{nhan.ghi_chu}'], { after: 240 }),
-  signatures(['BÊN A', '{ben_a.dai_dien}'], ['BÊN B', '{khach.ho_ten}']),
+  signatures(['BÊN A', '{ben_a.dai_dien}'], ['BÊN B', '{khach.ho_ten}'], 'nhan'),
 ]);
 
 // ── Phụ lục gia hạn ─────────────────────────────────────────────────────────

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Docxtemplater from 'docxtemplater';
 import PizZip from 'pizzip';
+import sharp, { type Sharp } from 'sharp';
 import { and, asc, eq, isNull, like } from 'drizzle-orm';
 import { config } from '../config.js';
 import { db, schema } from '../db/index.js';
@@ -269,6 +270,16 @@ export const TEMPLATE_FIELDS: { group: string; fields: FieldDoc[] }[] = [
       { key: 'tc.khac', label: 'Tài sản thế chấp khác' },
       { key: 'nhan.o_tra_du', label: '"X" nếu đã trả khách toàn bộ giấy tờ, tài sản, tiền cọc' },
       { key: 'nhan.thieu_1', label: 'Giấy tờ / tài sản / cọc chưa trả khách, dòng 1…4 (nhan.thieu_1 … nhan.thieu_4)' },
+    ],
+  },
+  {
+    group: 'Chữ ký (ảnh)',
+    fields: [
+      { key: 'ky.giao_a', label: 'Chữ ký cửa hàng lúc giao xe (chữ ký mẫu trong Cài đặt → Cửa hàng); trống nếu chưa có' },
+      { key: 'ky.giao_b', label: 'Chữ ký khách lúc giao xe' },
+      { key: 'ky.nhan_a', label: 'Chữ ký cửa hàng lúc nhận lại xe' },
+      { key: 'ky.nhan_b', label: 'Chữ ký khách lúc nhận lại xe' },
+      { key: 'co_ky_giao', label: 'Điều kiện: đã ký lúc giao xe — {^co_ky_giao}dòng trống để ký tay{/co_ky_giao} (cũng có co_ky_nhan)' },
     ],
   },
   { group: 'Khác', fields: [{ key: 'ngay_in', label: 'Thời điểm in' }] },
@@ -582,11 +593,111 @@ export function buildTemplateData(rentalId: number): Record<string, unknown> {
         }
       : {},
     co_gia_han: !!ext,
+    // Chữ ký: dấu giữ chỗ mang mã file ảnh, embedSignatures() thay bằng ảnh sau khi render.
+    ky: {
+      giao_a: signatureMark(pickupHo?.ownerSignatureFileId),
+      giao_b: signatureMark(pickupHo?.signatureFileId),
+      nhan_a: signatureMark(returnHo?.ownerSignatureFileId),
+      nhan_b: signatureMark(returnHo?.signatureFileId),
+    },
+    co_ky_giao: signed(pickupHo),
+    co_ky_nhan: signed(returnHo),
     thoi_gian_thuc: `${fmtDateTime(start)} → ${fmtDateTime(end)}`,
     ngay_in: fmtDateTime(Date.now()),
     ngay_in_ngan: fmtDate(Date.now()),
   };
   return flatten(data);
+}
+
+// ── Chữ ký ───────────────────────────────────────────────────────────────────
+
+const SIGNATURE_MARK = /\[\[ky:([0-9a-f-]{36})\]\]/g;
+/** Chưa ký → khoảng trắng (chuỗi rỗng sẽ thành dòng chấm), chỗ ký vẫn chừa các dòng trống để ký tay. */
+const signatureMark = (fileId: string | null | undefined) => (fileId ? `[[ky:${fileId}]]` : ' ');
+const signed = (h: Handover | undefined) => !!(h?.ownerSignatureFileId || h?.signatureFileId);
+
+const EMU_PER_CM = 360_000;
+/** Khung ảnh chữ ký trên giấy: cao tối đa ~4 dòng chữ, rộng tối đa nửa cột ký. */
+const SIGNATURE_MAX = { cx: 6 * EMU_PER_CM, cy: 1.8 * EMU_PER_CM };
+
+/** Ảnh chữ ký → PNG đã cắt viền trong suốt (khung ký trên điện thoại rộng hơn nét ký nhiều). */
+async function signaturePng(fileId: string): Promise<{ data: Buffer; cx: number; cy: number } | null> {
+  let src: Buffer;
+  try {
+    src = readFileData(getFileRow(fileId));
+  } catch {
+    return null;
+  }
+  const toPng = (img: Sharp) => img.png().toBuffer({ resolveWithObject: true });
+  const out = await toPng(sharp(src).trim({ threshold: 10 })).catch(() => toPng(sharp(src)));
+  const ratio = out.info.width / Math.max(1, out.info.height);
+  let cy = SIGNATURE_MAX.cy;
+  let cx = cy * ratio;
+  if (cx > SIGNATURE_MAX.cx) {
+    cx = SIGNATURE_MAX.cx;
+    cy = cx / ratio;
+  }
+  return { data: out.data, cx: Math.round(cx), cy: Math.round(cy) };
+}
+
+function drawingXml(rId: string, docPrId: number, img: { cx: number; cy: number }): string {
+  const ns = {
+    wp: 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing',
+    a: 'http://schemas.openxmlformats.org/drawingml/2006/main',
+    pic: 'http://schemas.openxmlformats.org/drawingml/2006/picture',
+    r: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+  };
+  return (
+    `<w:drawing><wp:inline xmlns:wp="${ns.wp}" distT="0" distB="0" distL="0" distR="0">` +
+    `<wp:extent cx="${img.cx}" cy="${img.cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>` +
+    `<wp:docPr id="${docPrId}" name="Chu ky ${docPrId}"/>` +
+    `<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="${ns.a}" noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
+    `<a:graphic xmlns:a="${ns.a}"><a:graphicData uri="${ns.pic}"><pic:pic xmlns:pic="${ns.pic}">` +
+    `<pic:nvPicPr><pic:cNvPr id="${docPrId}" name="chu-ky-${docPrId}.png"/><pic:cNvPicPr/></pic:nvPicPr>` +
+    `<pic:blipFill><a:blip xmlns:r="${ns.r}" r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+    `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${img.cx}" cy="${img.cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+    `</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`
+  );
+}
+
+/**
+ * Thay dấu giữ chỗ chữ ký (biến {ky.*} của mẫu) bằng ảnh chữ ký, ngay trong dòng chữ — dùng được cả ô bảng
+ * lẫn dòng chia tab (mẫu Mioto). File ảnh không còn thì bỏ trống chỗ đó.
+ */
+export async function embedSignatures(docx: Buffer): Promise<Buffer> {
+  const zip = new PizZip(docx);
+  const docPath = 'word/document.xml';
+  let xml = zip.file(docPath)?.asText() ?? '';
+  const ids = [...new Set([...xml.matchAll(SIGNATURE_MARK)].map((m) => m[1]))];
+  if (!ids.length) return docx;
+  const relsPath = 'word/_rels/document.xml.rels';
+  let rels = zip.file(relsPath)?.asText() ?? '';
+  const images = new Map<string, { rId: string; cx: number; cy: number }>();
+  for (const [i, id] of ids.entries()) {
+    const img = await signaturePng(id);
+    if (!img || !rels) continue;
+    const rId = `rIdChuKy${i + 1}`;
+    zip.file(`word/media/chu-ky-${i + 1}.png`, img.data);
+    rels = rels.replace(
+      '</Relationships>',
+      `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/chu-ky-${i + 1}.png"/></Relationships>`,
+    );
+    images.set(id, { rId, cx: img.cx, cy: img.cy });
+  }
+  if (images.size) {
+    zip.file(relsPath, rels);
+    const ctPath = '[Content_Types].xml';
+    const ct = zip.file(ctPath)?.asText() ?? '';
+    if (ct && !/Extension="png"/i.test(ct)) zip.file(ctPath, ct.replace('</Types>', '<Default Extension="png" ContentType="image/png"/></Types>'));
+  }
+  let n = 0;
+  // Dấu nằm trong <w:t>: đóng chữ, chèn hình, mở lại chữ — cùng một run nên giữ căn lề của đoạn.
+  xml = xml.replace(SIGNATURE_MARK, (_all, id: string) => {
+    const img = images.get(id);
+    return img ? `</w:t>${drawingXml(img.rId, 70_000 + ++n, img)}<w:t xml:space="preserve">` : '';
+  });
+  zip.file(docPath, xml);
+  return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' }) as Buffer;
 }
 
 // ── Render + PDF ─────────────────────────────────────────────────────────────
@@ -664,7 +775,7 @@ export function defaultTemplate(kind: TemplateKind, channel: RentalChannel = 'di
 export async function generateDocument(rentalId: number, templateId: number, userId: number) {
   const tpl = getTemplate(templateId);
   const data = buildTemplateData(rentalId);
-  const docx = renderDocx(readFileData(getFileRow(tpl.fileId)), data);
+  const docx = await embedSignatures(renderDocx(readFileData(getFileRow(tpl.fileId)), data));
   const code = String(data['hd.so'] ?? rentalId);
   const baseName = `${code} - ${tpl.name}`;
   const docxFile = saveBinary(docx, DOCX_MIME, { kind: 'document_docx', originalName: `${baseName}.docx`, userId });
@@ -697,6 +808,31 @@ export async function generateDocument(rentalId: number, templateId: number, use
   return { document: row, pdfError };
 }
 
+export interface AutoDocuments {
+  created: { id: number; kind: TemplateKind; name: string; pdf: boolean }[];
+  errors: string[];
+}
+
+/**
+ * Sinh văn bản theo mẫu mặc định ngay khi giao xe / quyết toán (đã có chữ ký hai bên) — bản mềm thay cho in giấy.
+ * Lỗi chỉ báo lại, không làm hỏng việc giao/nhận xe đã ghi; người dùng tạo lại được ở trang lượt thuê.
+ */
+export async function autoGenerateDocuments(rentalId: number, kinds: TemplateKind[], userId: number): Promise<AutoDocuments> {
+  const rental = db.select({ channel: schema.rentals.channel }).from(schema.rentals).where(eq(schema.rentals.id, rentalId)).get();
+  const out: AutoDocuments = { created: [], errors: [] };
+  for (const kind of kinds) {
+    const tpl = defaultTemplate(kind, rental?.channel ?? 'direct');
+    if (!tpl) continue;
+    try {
+      const { document } = await generateDocument(rentalId, tpl.id, userId);
+      out.created.push({ id: document.id, kind, name: tpl.name, pdf: !!document.pdfFileId });
+    } catch (err) {
+      out.errors.push(`${tpl.name}: ${(err as Error).message}`);
+    }
+  }
+  return out;
+}
+
 /** Thử chuyển PDF lại cho văn bản đã sinh (file .docx giữ nguyên, không render lại). */
 export async function retryPdf(documentId: number, userId: number) {
   const doc = db.select().from(schema.documents).where(eq(schema.documents.id, documentId)).get();
@@ -716,15 +852,15 @@ export async function retryPdf(documentId: number, userId: number) {
  * (thành phiên bản mới của mẫu) — trừ khi người dùng đã thay file mẫu đó (builtin = "<key>-user").
  */
 const BUILTINS: { key: string; rev: number; file: string; name: string; kind: TemplateKind; channel?: RentalChannel }[] = [
-  { key: 'contract', rev: 6, file: 'hop-dong-thue-xe.docx', name: 'Hợp đồng thuê xe tự lái', kind: 'contract' },
-  { key: 'pickup', rev: 3, file: 'bien-ban-giao-xe.docx', name: 'Biên bản giao xe', kind: 'pickup' },
-  { key: 'return', rev: 5, file: 'bien-ban-nhan-xe.docx', name: 'Biên bản nhận xe & quyết toán', kind: 'return' },
+  { key: 'contract', rev: 7, file: 'hop-dong-thue-xe.docx', name: 'Hợp đồng thuê xe tự lái', kind: 'contract' },
+  { key: 'pickup', rev: 4, file: 'bien-ban-giao-xe.docx', name: 'Biên bản giao xe', kind: 'pickup' },
+  { key: 'return', rev: 6, file: 'bien-ban-nhan-xe.docx', name: 'Biên bản nhận xe & quyết toán', kind: 'return' },
   { key: 'extension', rev: 1, file: 'phu-luc-gia-han.docx', name: 'Phụ lục gia hạn hợp đồng', kind: 'extension' },
   // Mẫu của Mioto (sinh từ file gốc: npm run templates -w apps/api). Biên bản Mioto gộp giao + nhận xe:
   // in lúc giao thì phần hoàn trả để trống viết tay, in lúc nhận xe thì điền đủ cả hai phần.
-  { key: 'mioto-contract', rev: 1, file: 'mioto-hop-dong.docx', name: 'Hợp đồng Mioto', kind: 'contract', channel: 'mioto' },
-  { key: 'mioto-pickup', rev: 1, file: 'mioto-bien-ban.docx', name: 'Biên bản bàn giao Mioto (giao xe)', kind: 'pickup', channel: 'mioto' },
-  { key: 'mioto-return', rev: 1, file: 'mioto-bien-ban.docx', name: 'Biên bản bàn giao Mioto (nhận xe)', kind: 'return', channel: 'mioto' },
+  { key: 'mioto-contract', rev: 2, file: 'mioto-hop-dong.docx', name: 'Hợp đồng Mioto', kind: 'contract', channel: 'mioto' },
+  { key: 'mioto-pickup', rev: 2, file: 'mioto-bien-ban.docx', name: 'Biên bản bàn giao Mioto (giao xe)', kind: 'pickup', channel: 'mioto' },
+  { key: 'mioto-return', rev: 2, file: 'mioto-bien-ban.docx', name: 'Biên bản bàn giao Mioto (nhận xe)', kind: 'return', channel: 'mioto' },
 ];
 
 export function builtinTemplatePath(file: string): string {

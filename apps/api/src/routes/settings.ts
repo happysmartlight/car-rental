@@ -33,6 +33,7 @@ const zBusiness = z.object({
   bankAccountName: zStr(120),
   signCity: zStr(80),
   shareNote: zStr(500),
+  signatureFileId: z.union([z.literal(''), z.string().uuid()]).default(''),
 });
 
 const zRules = z.object({

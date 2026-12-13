@@ -1,0 +1,1 @@
+ALTER TABLE `handovers` ADD `owner_signature_file_id` text;

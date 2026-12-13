@@ -454,7 +454,7 @@ describe('phụ kiện trên xe', () => {
     db.update(schema.contractTemplates).set({ builtin: 'pickup-user' }).where(eq(schema.contractTemplates.id, pickupT.id)).run();
     ensureBuiltinTemplates();
     const c2 = db.select().from(schema.contractTemplates).where(eq(schema.contractTemplates.id, contract.id)).get()!;
-    expect(c2.builtin).toBe('contract-v6');
+    expect(c2.builtin).toBe('contract-v7');
     expect(c2.version).toBe(contract.version + 1);
     const p2 = db.select().from(schema.contractTemplates).where(eq(schema.contractTemplates.id, pickupT.id)).get()!;
     expect(p2.version).toBe(pickupT.version);
@@ -2083,5 +2083,122 @@ describe('đối soát chủ xe ký gửi', () => {
     const t = cashTotals(at(`${month}-01T00:00`), at('2028-10-01T00:00'));
     expect(t.ownerShare).toBe(1_610_000 + 1_000_000);
     expect(t.profit).toBe(t.income - t.expense - t.ownerShare);
+  });
+});
+
+describe('chữ ký hai bên tự đóng vào hợp đồng, biên bản', () => {
+  const H = 3_600_000;
+  let vid = 0;
+  let cust = 0;
+  let ownerSig = '';
+  const docx = async (fileId: string) => {
+    const file = await app.inject({ method: 'GET', url: `/api/files/${fileId}`, headers: { cookie: adminCookie } });
+    // Xem bản in thật: MIOTO_DUMP=<thư mục> npx vitest run -w apps/api
+    if (process.env.MIOTO_DUMP) fs.writeFileSync(path.join(process.env.MIOTO_DUMP, `ky-${fileId}.docx`), file.rawPayload);
+    const zip = new PizZip(file.rawPayload);
+    return { xml: zip.file('word/document.xml')!.asText(), zip };
+  };
+  /** Chữ ký như vẽ trên điện thoại: nét mực trên khung trong suốt rộng hơn nét ký nhiều. */
+  const upload = async (_kind: 'signature', stroke = 'M60 180 C120 40 180 260 240 120 S360 60 420 170 L520 110') => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="700" height="300"><path d="${stroke}" fill="none" stroke="#0e1420" stroke-width="6" stroke-linecap="round"/></svg>`;
+    const png = await sharp(Buffer.from(svg)).png().toBuffer();
+    const boundary = '----ky' + Math.random().toString(16).slice(2);
+    const payload = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="kind"\r\n\r\nsignature\r\n`),
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="signature.png"\r\nContent-Type: image/png\r\n\r\n`),
+      png,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    const res = await app.inject({ method: 'POST', url: '/api/files', payload, headers: { cookie: adminCookie, 'content-type': `multipart/form-data; boundary=${boundary}` } });
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json().id as string;
+  };
+  const drawings = (xml: string) => (xml.match(/<w:drawing>/g) ?? []).length;
+  const book = async (startInDays: number, extra: object = {}) => {
+    const start = Date.now() + startInDays * 24 * H;
+    const r = await call('POST', '/api/rentals', { vehicleId: vid, customerId: cust, scheduledStart: start, scheduledEnd: start + 48 * H, ...extra });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    return { id: r.json.id as number, start };
+  };
+
+  it('ký chữ ký mẫu cửa hàng trong Cài đặt', async () => {
+    vid = (await call('POST', '/api/vehicles', { plate: '51H-913.57', make: 'Mazda', model: '3', priceDay: 900000, odo: 5000 })).json.id;
+    cust = (await call('POST', '/api/customers', { fullName: 'Lê Ký Tên', idNumber: '079099000913' })).json.id;
+    ownerSig = await upload('signature');
+    const biz = (await call('GET', '/api/settings')).json.business;
+    expect((await call('PUT', '/api/settings/business', { ...biz, signatureFileId: 'abc' })).status).toBe(400);
+    const r = await call('PUT', '/api/settings/business', { ...biz, signatureFileId: ownerSig });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect((await call('GET', '/api/settings')).json.business.signatureFileId).toBe(ownerSig);
+  });
+
+  it('giao xe có chữ ký → tự tạo hợp đồng + biên bản giao xe có ảnh chữ ký hai bên', async () => {
+    const { id, start } = await book(30);
+    const custSig = await upload('signature');
+    const p = await call('POST', `/api/rentals/${id}/pickup`, { at: start, odo: 5000, fuelLevel: 100, signatureFileId: custSig });
+    expect(p.status, JSON.stringify(p.json)).toBe(200);
+    expect(p.json.documents.errors).toEqual([]);
+    expect(p.json.documents.created.map((x: any) => x.kind)).toEqual(['contract', 'pickup']);
+    const d = (await call('GET', `/api/rentals/${id}`)).json;
+    expect(d.handovers[0]).toMatchObject({ signatureFileId: custSig, ownerSignatureFileId: ownerSig });
+    expect(d.documents).toHaveLength(2);
+    for (const doc of d.documents) {
+      const { xml, zip } = await docx(doc.docxFileId);
+      expect(drawings(xml)).toBe(2);
+      expect(xml).not.toContain('[[ky:');
+      // Ảnh chữ ký đã cắt viền trong suốt (khung ký 700×300, nét ký ~470×230).
+      const meta = await sharp(zip.file('word/media/chu-ky-1.png')!.asNodeBuffer()).metadata();
+      expect(meta.width).toBeLessThan(700);
+      expect(meta.height).toBeLessThan(300);
+      expect(zip.file('word/_rels/document.xml.rels')!.asText()).toContain('rIdChuKy2');
+      expect(zip.file('[Content_Types].xml')!.asText()).toMatch(/Extension="png"/i);
+      // Đã ký thì bỏ các dòng trống để ký tay.
+      expect(xml).not.toMatch(/co_ky_giao/);
+    }
+
+    // Đổi chữ ký mẫu sau đó: lượt đã giao vẫn giữ chữ ký lúc giao.
+    const biz = (await call('GET', '/api/settings')).json.business;
+    await call('PUT', '/api/settings/business', { ...biz, signatureFileId: await upload('signature') });
+    expect((await call('GET', `/api/rentals/${id}`)).json.handovers[0].ownerSignatureFileId).toBe(ownerSig);
+    await call('PUT', '/api/settings/business', { ...biz, signatureFileId: ownerSig });
+
+    // Nhận xe: chưa tạo biên bản nhận (số quyết toán chưa chốt); quyết toán xong mới tạo, kèm chữ ký lúc nhận.
+    const r = await call('POST', `/api/rentals/${id}/return`, { at: start + 47 * H, odo: 5300, fuelLevel: 100, signatureFileId: await upload('signature') });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect((await call('GET', `/api/rentals/${id}`)).json.documents).toHaveLength(2);
+    const s = await call('POST', `/api/rentals/${id}/settle`, { collect: { amount: (await call('GET', `/api/rentals/${id}`)).json.money.due, method: 'cash' }, fineHoldDays: 0 });
+    expect(s.status, JSON.stringify(s.json)).toBe(200);
+    expect(s.json.documents.created.map((x: any) => x.kind)).toEqual(['return']);
+    const ret = (await call('GET', `/api/rentals/${id}`)).json.documents.find((x: any) => x.kind === 'return');
+    expect(drawings((await docx(ret.docxFileId)).xml)).toBe(2);
+  });
+
+  it('chưa ký: in vẫn chừa dòng trống để ký tay, không có ảnh', async () => {
+    const { id } = await book(40);
+    const doc = await call('POST', `/api/rentals/${id}/documents`, { kind: 'contract' });
+    expect(doc.status, JSON.stringify(doc.json)).toBe(200);
+    const { xml } = await docx(doc.json.document.docxFileId);
+    expect(drawings(xml)).toBe(0);
+    expect(xml).not.toContain('[[ky:');
+    expect(xml).not.toContain('co_ky_giao');
+    const sign = xml.slice(xml.lastIndexOf('(Ký, ghi rõ họ tên)'));
+    expect(sign).not.toContain('……');
+  });
+
+  it('Mioto: hợp đồng + biên bản bàn giao (2 chỗ ký: giao, nhận) có ảnh chữ ký', async () => {
+    const { id, start } = await book(50, { channel: 'mioto', channelRef: 'MIKY01', channelPrice: 1_800_000 });
+    const p = await call('POST', `/api/rentals/${id}/pickup`, { at: start, odo: 5300, fuelLevel: 100, signatureFileId: await upload('signature') });
+    expect(p.status, JSON.stringify(p.json)).toBe(200);
+    expect(p.json.documents.created.map((x: any) => x.name)).toEqual(['Hợp đồng Mioto', 'Biên bản bàn giao Mioto (giao xe)']);
+    const d = (await call('GET', `/api/rentals/${id}`)).json;
+    const [contract, bienBan] = await Promise.all(d.documents.map((x: any) => docx(x.docxFileId)));
+    // Mẫu Mioto có sẵn hình (logo, ô vuông) — chỉ đếm ảnh chữ ký; biên bản: chỗ ký phần hoàn trả còn để trống.
+    const sigs = (xml: string) => (xml.match(/r:embed="rIdChuKy\d"/g) ?? []).length;
+    expect(sigs(contract.xml)).toBe(2);
+    expect(sigs(bienBan.xml)).toBe(2);
+    expect(bienBan.xml).not.toContain('[[ky:');
+    // Chỗ ký phần hoàn trả (chưa nhận xe): để trống, không in dòng chấm.
+    const tail = bienBan.xml.slice(bienBan.xml.lastIndexOf('Đồng ý và'));
+    expect(tail.slice(0, tail.indexOf('(Kí'))).not.toContain('……');
   });
 });

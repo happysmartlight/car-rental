@@ -3,6 +3,19 @@
 Ghi theo phiên bản, mới nhất ở trên. Nội dung mục của từng phiên bản được dùng làm ghi chú
 hiển thị trong trang **Cài đặt → Phiên bản & cập nhật**.
 
+## [0.7.0] - 2026-12-13
+
+### Mới
+- **Chữ ký cửa hàng**: ký mẫu một lần trong **Cài đặt → Cửa hàng**. App tự đóng chữ ký này vào hợp đồng và biên bản, cả xe ký gửi và lượt Mioto.
+- **Tự tạo hợp đồng, biên bản có chữ ký hai bên**: bấm Giao xe → có hợp đồng và biên bản giao xe; bấm Quyết toán → có biên bản nhận xe. Mở bản mềm gửi khách, không cần in. Nút in vẫn giữ để in khi cần.
+- Màn xem lại trước khi giao/nhận báo nếu cửa hàng chưa có chữ ký mẫu.
+
+### Thay đổi
+- **Thu tiền thuê lúc giao xe mặc định 0%** thay cho 100%.
+
+### Lưu ý
+- Mẫu Word bạn đã tự thay sẽ không tự có chữ ký. Thêm biến `{ky.giao_a}`, `{ky.giao_b}`, `{ky.nhan_a}`, `{ky.nhan_b}` vào chỗ ký (xem nhóm "Chữ ký (ảnh)" trong danh sách biến).
+
 ## [0.6.1] - 2026-11-21
 
 ### Sửa lỗi

@@ -30,6 +30,8 @@ export interface BusinessSettings {
   signCity: string;
   /** Ghi chú in trên ảnh/tin nhắn chia sẻ bảng giá (giao xe tận nơi, thủ tục…). */
   shareNote: string;
+  /** Chữ ký mẫu của Bên A (file ảnh), tự đóng vào hợp đồng/biên bản khi giao, nhận xe. Trống = chưa ký. */
+  signatureFileId: string;
 }
 
 export interface RulesSettings extends PricingRules, CancelPolicy {
@@ -66,6 +68,7 @@ export const DEFAULT_BUSINESS: BusinessSettings = {
   bankAccountName: '',
   signCity: '',
   shareNote: '',
+  signatureFileId: '',
 };
 
 export const DEFAULT_RULES: RulesSettings = {

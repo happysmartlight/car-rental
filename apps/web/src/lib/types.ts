@@ -262,6 +262,8 @@ export interface BusinessSettings {
   bankAccountName: string;
   signCity: string;
   shareNote: string;
+  /** Chữ ký mẫu của cửa hàng (file ảnh), '' = chưa ký. */
+  signatureFileId: string;
 }
 
 export interface RulesSettings {

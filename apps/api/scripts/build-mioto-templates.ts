@@ -213,14 +213,20 @@ build('00-HDCTXTL-Ver8-26-02-07.docx', 'mioto-hop-dong.docx', (d) => {
   d.set(at.giaTri, ['Giá trị Hợp đồng: {kenh.gia_tri}\tVND']);
   d.replaceText(at.tra40, '☐', '{kenh.o_40}');
   d.replaceText(at.tra100, '☐', '{kenh.o_100}');
-  // Chỗ ký (trong bảng 2 cột): chừa khoảng trống rồi in sẵn họ tên hai bên, căn giữa như dòng "(Ký…)".
-  for (const [ky, name] of [
-    [at.kyA, '{ben_a.ho_ten}'],
-    [at.kyB, '{khach.ho_ten}'],
+  // Chỗ ký (trong bảng 2 cột): ảnh chữ ký lúc giao xe (ký trên app), chưa ký thì chừa 4 dòng trống để ký tay;
+  // rồi in sẵn họ tên hai bên, căn giữa như dòng "(Ký…)".
+  for (const [ky, name, sig] of [
+    [at.kyA, '{ben_a.ho_ten}', '{ky.giao_a}'],
+    [at.kyB, '{khach.ho_ten}', '{ky.giao_b}'],
   ] as const) {
     // Dòng trống có sẵn ngay sau trong cùng ô (cột A có, cột B không) → bỏ để hai cột cao bằng nhau.
     if (d.parts[ky + 1] === '' && !d.text(ky + 2).trim()) d.remove(ky + 2);
-    d.parts[ky] += d.cloneEmpty(ky).repeat(4) + d.cloneWith(ky, [{ b: name }], { plain: true });
+    d.parts[ky] +=
+      d.cloneWith(ky, [sig], { plain: true }) +
+      d.cloneWith(ky, ['{^co_ky_giao}'], { plain: true }) +
+      d.cloneEmpty(ky).repeat(3) +
+      d.cloneWith(ky, ['{/co_ky_giao}'], { plain: true }) +
+      d.cloneWith(ky, [{ b: name }], { plain: true });
   }
 });
 
@@ -252,6 +258,9 @@ build(
       odoNhan: d.find('Công tơ mét', 1),
       xangNhan: d.find('Đồng hồ xăng/dầu', 1),
       thieu: [1, 2, 3, 4].map((n) => d.find(new RegExp(`^${n}\\.$`))),
+      // Hai chỗ ký: sau phần giao xe và cuối biên bản (sau phần hoàn trả).
+      dongY: [0, 1].map((n) => d.find('Đồng ý và xác nhận', n)),
+      kyTen: [0, 1].map((n) => d.find('(Kí, ghi rõ', n)),
     };
 
     d.set(at.canCu, ['Căn cứ theo Hợp đồng cho thuê xe số {kenh.ma_chuyen} {hd.ngay_giao_dai}']);
@@ -276,6 +285,19 @@ build(
     d.set(at.xangNhan, ['Đồng hồ xăng/dầu (mức): {nhan.xang}']);
     // Viết ngay sau số thứ tự (cột rộng), chữ nhỏ cho khỏi xuống dòng — trang 3 vừa khít, dư một dòng là sang trang 4.
     at.thieu.forEach((p, i) => d.set(p, [`${i + 1}. `, { small: `{nhan.thieu_${i + 1}}` }]));
+    // Chỗ ký: các dòng trống giữa "Đồng ý và xác nhận" và "(Kí, ghi rõ họ tên)" (6 dòng ở phần giao, 4 dòng ở cuối).
+    // Dòng trống đầu đặt ảnh chữ ký hai bên, căn giữa trên hai cột tên (vùng chữ rộng 9760 → tâm 2440 và 7320);
+    // đã ký trên app thì bỏ 3 dòng trống kế tiếp (ảnh cao ~3–4 dòng) để trang không bị đẩy xuống.
+    (['giao', 'nhan'] as const).forEach((sig, n) => {
+      const blanks: number[] = [];
+      for (let p = at.dongY[n] + 2; p < at.kyTen[n]; p += 2) blanks.push(p);
+      if (blanks.length < 4 || blanks.some((p) => d.text(p).trim())) throw new Error('Chỗ ký của biên bản Mioto đã đổi — cần sửa script');
+      d.parts[blanks[0]] =
+        '<w:p><w:pPr><w:pStyle w:val="BodyText"/><w:tabs><w:tab w:val="center" w:pos="2440"/><w:tab w:val="center" w:pos="7320"/></w:tabs></w:pPr>' +
+        `<w:r><w:tab/><w:t>{ky.${sig}_a}</w:t><w:tab/><w:t>{ky.${sig}_b}</w:t></w:r></w:p>` +
+        d.cloneWith(blanks[1], [`{^co_ky_${sig}}`], { plain: true });
+      d.parts[blanks[3]] += d.cloneWith(blanks[3], [`{/co_ky_${sig}}`], { plain: true });
+    });
   },
   [
     ['Rectangle 16', '{giao.o_binh_thuong}'],

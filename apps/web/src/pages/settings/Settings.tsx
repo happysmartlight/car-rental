@@ -4,11 +4,11 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router';
 import { toast } from 'sonner';
 import { Page } from '@/components/layout/AppShell';
-import { VietQr } from '@/components/common';
+import { SignaturePad, VietQr } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Checkbox, DateInput, Field, Input, MoneyInput, NumberInput, Select, Textarea, TimeInput } from '@/components/ui/form';
-import { Card, CardBody, CardHeader, PageLoader } from '@/components/ui/misc';
-import { api } from '@/lib/api';
+import { Card, CardBody, CardHeader, Notice, PageLoader } from '@/components/ui/misc';
+import { api, fileUrl, uploadFile } from '@/lib/api';
 import { useAuth, useMediaQuery, useSettings } from '@/lib/hooks';
 import type { BusinessSettings, RulesSettings } from '@/lib/types';
 import { cn, errorMessage } from '@/lib/utils';
@@ -116,6 +116,9 @@ function BusinessSection() {
   const { data } = useSettings();
   const [f, setF] = useState<BusinessSettings | null>(null);
   const [saving, setSaving] = useState(false);
+  /** Đang ký lại chữ ký mẫu; `sigBlob` = nét ký mới (chưa tải lên — tải khi bấm Lưu). */
+  const [signing, setSigning] = useState(false);
+  const [sigBlob, setSigBlob] = useState<Blob | null>(null);
   useEffect(() => {
     if (data && !f) setF(data.business);
   }, [data, f]);
@@ -124,7 +127,12 @@ function BusinessSection() {
   const save = async () => {
     setSaving(true);
     try {
-      await api.put('/api/settings/business', f);
+      const body = { ...f };
+      if (signing && sigBlob) body.signatureFileId = (await uploadFile(sigBlob, 'signature', { name: 'chu-ky-cua-hang.png' })).id;
+      await api.put('/api/settings/business', body);
+      setF(body);
+      setSigning(false);
+      setSigBlob(null);
       await qc.invalidateQueries({ queryKey: ['settings'] });
       toast.success('Đã lưu');
     } catch (err) {
@@ -177,6 +185,51 @@ function BusinessSection() {
           <Field label="Nơi ký hợp đồng" hint="vd: TP. Hồ Chí Minh">
             <Input {...text('signCity')} />
           </Field>
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader
+          title="Chữ ký cửa hàng"
+          description="Ký một lần. Khi giao, nhận xe app tự đóng chữ ký này vào ô Bên A của hợp đồng và biên bản — nhân viên giao xe không phải ký thay."
+        />
+        <CardBody>
+          {signing ? (
+            <>
+              <SignaturePad onChange={setSigBlob} />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <p className="mr-auto text-xs text-muted">{sigBlob ? 'Bấm Lưu ở cuối trang để dùng chữ ký này.' : 'Ký bằng ngón tay hoặc bút vào khung trên.'}</p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setSigning(false);
+                    setSigBlob(null);
+                  }}
+                >
+                  Hủy
+                </Button>
+              </div>
+            </>
+          ) : f.signatureFileId ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <img src={fileUrl(f.signatureFileId)} alt="Chữ ký cửa hàng" className="h-24 max-w-full rounded-lg border border-border bg-white object-contain px-2" />
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" onClick={() => setSigning(true)}>
+                  Ký lại
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setF({ ...f, signatureFileId: '' })}>
+                  Bỏ chữ ký
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <Notice tone="amber">Chưa có chữ ký mẫu: hợp đồng, biên bản sẽ để trống ô ký Bên A.</Notice>
+              <Button variant="outline" size="sm" onClick={() => setSigning(true)}>
+                Ký chữ ký mẫu
+              </Button>
+            </div>
+          )}
         </CardBody>
       </Card>
       <Card>

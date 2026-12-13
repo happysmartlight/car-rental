@@ -413,6 +413,8 @@ export const handovers = sqliteTable(
     accessories: text('accessories', { mode: 'json' }).$type<HandoverAccessory[]>().notNull().default([]),
     notes: text('notes'),
     signatureFileId: text('signature_file_id'),
+    /** Chữ ký mẫu của cửa hàng (Cài đặt → Cửa hàng) tại lúc giao/nhận — đóng vào văn bản sinh sau đó. */
+    ownerSignatureFileId: text('owner_signature_file_id'),
     staffUserId: integer('staff_user_id'),
     createdAt: createdAt(),
   },

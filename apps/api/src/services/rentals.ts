@@ -600,6 +600,11 @@ export function pickupHandover(rentalId: number) {
     .get();
 }
 
+/** Chữ ký mẫu của cửa hàng đang dùng — chụp lại vào lượt giao/nhận để đổi mẫu sau này không ảnh hưởng văn bản cũ. */
+function ownerSignature(): string | null {
+  return getSetting('business').signatureFileId || null;
+}
+
 export function pickup(id: number, input: HandoverInput & { payments: NewPayment[]; collaterals: NewCollateral[] }, userId: number): Rental {
   const r = getRental(id);
   if (r.status !== 'booked') throw badRequest(`Lượt thuê đang ở trạng thái "${RENTAL_STATUS[r.status].label}", không giao xe được`);
@@ -618,7 +623,7 @@ export function pickup(id: number, input: HandoverInput & { payments: NewPayment
   return db.transaction(() => {
     const now = Date.now();
     db.insert(schema.handovers)
-      .values({ rentalId: r.id, kind: 'pickup', vehicleId: r.vehicleId, ...input, staffUserId: userId, createdAt: now })
+      .values({ rentalId: r.id, kind: 'pickup', vehicleId: r.vehicleId, ...input, ownerSignatureFileId: ownerSignature(), staffUserId: userId, createdAt: now })
       .run();
     db.insert(schema.rentalSegments).values({ rentalId: r.id, vehicleId: r.vehicleId, startAt: input.at, endAt: null }).run();
     db.update(schema.vehicles).set({ odo: input.odo, updatedAt: now }).where(eq(schema.vehicles.id, r.vehicleId)).run();
@@ -647,7 +652,7 @@ export function returnVehicle(
   return db.transaction(() => {
     const now = Date.now();
     db.insert(schema.handovers)
-      .values({ rentalId: r.id, kind: 'return', vehicleId: r.vehicleId, ...input, staffUserId: userId, createdAt: now })
+      .values({ rentalId: r.id, kind: 'return', vehicleId: r.vehicleId, ...input, ownerSignatureFileId: ownerSignature(), staffUserId: userId, createdAt: now })
       .run();
     db.update(schema.rentalSegments)
       .set({ endAt: input.at })
